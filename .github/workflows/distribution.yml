@@ -1,0 +1,71 @@
+name: Version publique de Jumas LED
+on:
+  push:
+    branches: [main]
+    paths: ['version.json', '.github/workflows/distribution.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: jumas-led-public
+jobs:
+  publier:
+    if: github.repository == 'Madmax2901/jumas-led-releases' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Réception du fichier Android approuvé
+        env:
+          OFFER: ${{ secrets.LED_APPROVED_BINARY }}
+        run: |
+          python3 - <<'PY'
+          import json,base64,os,urllib.request,urllib.parse,hashlib,sys,pathlib,re
+          offer=json.loads(base64.b64decode(os.environ["OFFER"]))
+          ref=json.load(open("version.json"))
+          data=offer["metadata"]
+          assert set(data)==set(ref)|{'notes'} and all(ref[k]==data[k] for k in ref)
+          assert ref["applicationId"]=="fr.jumas.led"
+          assert ref["certificate"]=="0f74f2f42777ae3abd5460123f43e6de870df4e4ce03bca49ba60a7070d7aa62"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",ref["versionName"])
+          assert type(ref["versionCode"])==int and ref["versionCode"]>0
+          url=urllib.parse.urlparse(offer["asset"])
+          assert url.scheme=="https" and url.hostname in ("release-assets.githubusercontent.com","objects.githubusercontent.com")
+          try:
+              with urllib.request.urlopen(offer["asset"],timeout=45) as stream:
+                  blob=stream.read(80*1024*1024)
+          except Exception:
+              sys.exit("Fichier indisponible. Renouveler la transmission de cette version.")
+          assert hashlib.sha256(blob).hexdigest()==ref["sha256"]
+          pathlib.Path("Jumas-LED-"+ref["versionName"]+".apk").write_bytes(blob)
+          pathlib.Path("latest.json").write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+          PY
+      - name: Vérifier et publier l’APK signé et son fichier de version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(jq -er .versionName latest.json)
+          code=$(jq -er .versionCode latest.json)
+          apk="Jumas-LED-$v.apk"
+          bin="$ANDROID_HOME/build-tools/35.0.0"
+          "$bin/apksigner" verify --print-certs "$apk" >signatures
+          test "$(awk '/certificate SHA-256 digest:/{print $NF}' signatures)" = "$(jq -er .certificate latest.json)"
+          "$bin/aapt" dump badging "$apk" >info
+          grep -Fq "package: name='fr.jumas.led' versionCode='$code' versionName='$v'" info
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[0].tag_name // ""')
+          if [ -n "$previous" ]; then
+            mkdir previous
+            gh release download "$previous" -p latest.json -D previous
+            if [ "$previous" = "v$v" ]; then
+              test "$(jq .sha256 latest.json)" = "$(jq .sha256 previous/latest.json)"
+              exit 0
+            fi
+            test "$code" -gt "$(jq .versionCode previous/latest.json)"
+          fi
+          gh release create "v$v" "$apk" latest.json --target "$GITHUB_SHA" --latest --title "Jumas LED $v" --notes "$(jq -r .notes latest.json)"
+          curl --retry 4 -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" -o public.json
+          cmp latest.json public.json
+          curl --retry 4 -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$v/$apk" -o public.apk
+          cmp "$apk" public.apk
