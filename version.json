@@ -1,7 +1,7 @@
 {
   "applicationId": "fr.jumas.led",
-  "versionCode": 6,
-  "versionName": "0.6.0",
-  "sha256": "28aa52d4cc30ea2f079ebbb36ee372ec80d70d28588afcd992505511ee49c09d",
+  "versionCode": 7,
+  "versionName": "0.7.0",
+  "sha256": "5740f897d177d88c317fa3487a7787591d89645f267d43183fa92e0362e5b8a7",
   "certificate": "0f74f2f42777ae3abd5460123f43e6de870df4e4ce03bca49ba60a7070d7aa62"
 }
